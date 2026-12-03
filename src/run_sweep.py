@@ -1,23 +1,29 @@
 """
-Runs the experimental sweep across quantization level x batch size x
-resolution, for all 7 levels: fp32, int8, int4, int3, int2, 1.58bit, 1bit.
+The experiment sweep: quant level x method x batch size x resolution,
+repeated in fresh processes, aggregated to mean +/- std.
 
-Only fp32 and int8 give you real, physically-measured memory/latency
-differences. int4/int3/int2/1.58bit/1bit report REAL accuracy/F1 but
-SIMULATED memory (theoretical, not measured) and near-FP32 latency,
-because no mainstream framework executes CNNs below int8 — see
-quantize.py's module docstring. The results CSV includes a
-peak_memory_is_theoretical column so you can distinguish real from
-theoretical rows when you plot and discuss this.
+    python src/run_sweep.py --arch mobilenet_v2 --tag laptop
+    python src/run_sweep.py --arch mobilenet_v2 --tag pi4 --threads 4 --skip_accuracy   # on the Pi
 
-Start small for a progress demo:
+It expects these files in --models_dir (made by train_baseline.py / qat_train.py):
+    <arch>_fp32_res<R>.pt  and  <arch>_res<R>_meta.json
+    <arch>_<level>_<method>_res<R>.pt / .qpk          for int8 ... 1bit
+Missing models are skipped with a warning, so you can sweep partial sets.
 
-    python src/run_sweep.py --arch mobilenet_v2 \
-        --checkpoint checkpoints/mobilenet_v2_fp32_res224.pt \
-        --quant_levels fp32 int8 int4 1bit \
-        --batch_sizes 1 --resolutions 224 --trials 1
+Outputs (results/):
+    <arch>_<tag>_raw.csv          one row per (variant, batch, resolution, repeat)
+    <arch>_<tag>_summary.csv      mean, std, n, 95% CI per (variant, batch, resolution)
+    accuracy/<variant>_res<R>.json  test accuracy, macro-F1, bootstrap 95% CI, per-class F1
+    accuracy/<variant>_res<R>_preds.npz  predictions for confusion matrices
 
-then widen once you know it runs end to end.
+Statistics (put this on your methods slide)
+-------------------------------------------
+* Latency/throughput: each repeat is a fresh process; inside it, trials run
+  until the standard error of throughput is < 2% of the mean (min 5, max 30).
+  Repeat-to-repeat std is what goes on the error bars.
+* Memory: measured once per repeat (fresh process), mean +/- std over repeats.
+* Accuracy is deterministic for a fixed model, so its uncertainty comes from
+  the finite test set: we report a 1000-sample bootstrap 95% CI and std.
 """
 
 import argparse
@@ -122,6 +128,9 @@ def main():
     p.add_argument("--skip_accuracy", action="store_true",
                    help="reuse accuracy JSONs already in results/accuracy (e.g. on a slow Pi)")
     p.add_argument("--tag", default="laptop", help="device label, e.g. laptop, pi4, docker_1cpu")
+    p.add_argument("--append", action="store_true",
+                   help="merge into an existing <arch>_<tag>_raw.csv instead of overwriting it "
+                        "(e.g. add PTQ models timed at batch 1 only)")
     p.add_argument("--data_dir", default=None)
     p.add_argument("--out_dir", default="results")
     args = p.parse_args()
@@ -133,6 +142,8 @@ def main():
         d.mkdir(parents=True, exist_ok=True)
 
     rows = []
+    prior_path = out_dir / f"{args.arch}_{args.tag}_raw.csv"
+    prior = pd.read_csv(prior_path).to_dict("records") if args.append and prior_path.exists() else []
     t_start = time.time()
     for res in args.resolutions:
         meta_path = models_dir / f"{args.arch}_res{res}_meta.json"
@@ -199,12 +210,14 @@ def main():
                               f"peak {r['peak_inference_mb']:6.1f} MB | trials {r['n_trials']}")
 
                 # write as we go so a crash doesn't lose everything
-                pd.DataFrame(rows).to_csv(out_dir / f"{args.arch}_{args.tag}_raw.csv", index=False)
+                pd.DataFrame(prior + rows).to_csv(out_dir / f"{args.arch}_{args.tag}_raw.csv", index=False)
 
     if not rows:
         print("No results — check that models exist.")
         return
-    raw = pd.DataFrame(rows)
+    raw = pd.DataFrame(prior + rows)
+    raw["method"] = raw["method"].fillna("-")
+    raw = raw.drop_duplicates(["variant", "batch_size", "resolution", "repeat"], keep="last")
     raw_path = out_dir / f"{args.arch}_{args.tag}_raw.csv"
     raw.to_csv(raw_path, index=False)
 

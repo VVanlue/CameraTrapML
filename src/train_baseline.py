@@ -1,10 +1,14 @@
 """
-Fine-tune an ImageNet-pretrained MobileNetV2 or ResNet18 on ENA24 and
-save the resulting FP32 checkpoint. This is the baseline every
-quantized version gets compared against.
+Fine-tune an ImageNet-pretrained MobileNetV2 or ResNet18 on ENA24 and save the
+FP32 checkpoint every quantized model is compared against (and starts from).
 
 Usage:
-    python src/train_baseline.py --arch mobilenet_v2 --data_dir data/ena24 --epochs 5
+    python src/train_baseline.py --arch mobilenet_v2 --data_dir data/ena24_crops \
+        --resolution 224 --epochs 8 --device cuda      # or --device cpu
+
+Outputs (in --out_dir, default models/):
+    mobilenet_v2_fp32_res224.pt      best-on-VAL state_dict
+    mobilenet_v2_res224_meta.json    class names, resolution, test metrics
 """
 
 import argparse

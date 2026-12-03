@@ -1,12 +1,38 @@
 """
-Benchmarking harness. For a given model + dataloader, measures:
-  - peak memory (MB, process RSS delta during inference)
-  - per-image latency (ms)
-  - throughput (images/sec)
-  - accuracy and macro F1
+Benchmark harness: memory, latency, throughput for ONE configuration,
+measured in a FRESH PROCESS.
 
-Run standalone for a single config, or import run_benchmark() from
-run_sweep.py to sweep quantization level x batch size x resolution.
+Why the old numbers were wrong
+------------------------------
+1. Memory = RSS(after timing) - RSS(after warm-up). Warm-up had already
+   allocated everything, so the difference was ~0 (your "0.0 MB fp32" bar),
+   and the model weights themselves were never counted.
+2. Every config ran in the same Python process, so freed memory from the
+   previous model stayed in the allocator and polluted the next reading.
+3. Latency included JPEG decoding + DataLoader worker processes, not just
+   the model. With 75 images and batch 7, the last batch was also partial.
+4. One trial, no spread, so batch 3 vs batch 7 "reversals" were noise you
+   couldn't distinguish from signal.
+
+What this harness does
+----------------------
+* Each (model, batch size, repeat) runs in a brand-new spawned process.
+* Timing images are pre-decoded into one tensor BEFORE the baseline reading.
+* A background thread samples memory every 1 ms for the true peak.
+* Memory = PRIVATE DATA memory (Linux RssAnon / Windows private bytes): the
+  bytes that actually hold weights, activations and buffers. Plain RSS also
+  counts PyTorch's kernel CODE paged in from the shared library, which is not
+  model memory; it is still reported as peak_rss_incl_code_mb.
+* Reports:
+    model_load_mb      private memory added by loading the model
+    peak_inference_mb  peak private memory during inference minus baseline (model + activations)
+    activation_mb      peak during inference minus after-load (activations/workspace)
+    batch_latency_ms   wall time for one forward call (p50 / p95 / mean)
+    latency_ms_per_image, throughput_images_per_sec
+* Trials repeat until the relative standard error of throughput < target
+  (default 2%) or max_trials is hit, so the trial count is data-driven.
+* Threads are pinned (--threads) so runs are comparable; --threads 1
+  emulates a single-core camera-trap board.
 """
 
 import gc

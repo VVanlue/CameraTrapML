@@ -1,9 +1,13 @@
 """
 Model construction utilities.
 
-Builds ImageNet-pretrained MobileNetV2 or ResNet18 from torchvision and
-swaps the final classification head to match the number of wildlife
-classes in the ENA24 dataset.
+build_model()         plain torchvision MobileNetV2 / ResNet18 (FP32 training)
+build_quantizable()   torchvision's *quantizable* variants (same weights layout,
+                      plus QuantStub/DeQuantStub and fuse_model()). Every
+                      quantized level (int8 ... 1bit) is built from this.
+
+Both share parameter names, so an FP32 checkpoint loads straight into the
+quantizable version.
 """
 
 import json

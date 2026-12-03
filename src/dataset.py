@@ -1,7 +1,27 @@
 """
 ENA24 dataset loading.
-"""
 
+Expects an ImageFolder layout (made by prepare_ena24.py):
+
+    data/ena24_crops/<Class_Name>/<imageid>_<annid>.jpg     (recommended: animal crops)
+    data/ena24/<Class_Name>/<imageid>.jpg                   (whole frames)
+
+What changed vs. the first version
+----------------------------------
+* train / val / test split (70 / 15 / 15). The best checkpoint is chosen on
+  VAL and every number you report comes from TEST, so the reported accuracy
+  is not tuned on the data it is measured on.
+* Grouped split. Camera traps fire in bursts ("M 5/5" on your bear photo =
+  5-shot burst), so neighbouring image IDs are near-duplicates. A plain
+  random split puts frame 3 of a burst in train and frame 4 in test, which
+  inflates accuracy. We group consecutive image IDs (default blocks of 10)
+  and split by group. This is a heuristic, but a much more honest one.
+* Training augmentation (random resized crop, flip, colour jitter) so the
+  classifier generalises, which also makes QAT at low bit-widths work better.
+* preload_tensors(): materialises a fixed set of images into one tensor so the
+  latency benchmark times ONLY the model, never JPEG decoding or DataLoader
+  worker processes (this was contaminating your latency numbers).
+"""
 
 import re
 from pathlib import Path

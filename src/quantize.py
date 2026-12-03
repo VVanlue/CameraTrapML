@@ -1,33 +1,55 @@
 """
-Quantization utilities.
+Quantization library: REAL quantized models at every level.
 
-Supported levels: fp32, int8, int4, int3, int2, 1.58bit, 1bit
+Levels
+------
+    fp32     baseline
+    fp16     half precision (native PyTorch dtype)
+    int8     8-bit weights, 8-bit activations
+    int4     4-bit weights, 8-bit activations   (W4A8)
+    int3     3-bit weights                      (W3A8)
+    int2     2-bit weights                      (W2A8)
+    1.58bit  ternary weights {-a, 0, +a}        (TWN, Li et al. 2016)
+    1bit     binary  weights {-a, +a}           (BWN/XNOR, Rastegari et al. 2016)
 
-INT8 is REAL: uses torchvision's quantizable MobileNetV2/ResNet18
-architectures (torchvision.models.quantization.*) with PyTorch's
-post-training static quantization (Jacob et al. 2018). Genuine int8
-tensors, genuine memory/latency differences.
+Methods
+-------
+    ptq  post-training quantization: quantize the trained FP32 weights directly.
+    qat  quantization-aware training: fine-tune WITH the quantizer in the
+         forward pass (straight-through estimator) so the network learns weights
+         that survive rounding. This is the fix for the 8-17% accuracy you got
+         at int4 and below (cf. the NVIDIA PTQ vs QAT slide).
 
-INT4, INT3, INT2, 1.58bit (ternary), and 1bit (binary) are SIMULATED.
-No mainstream framework (torch, ONNX Runtime) executes CNN convolutions
-at these precisions the way they do for transformers/LLMs. Weights are
-quantized to the target precision and immediately dequantized back to
-float32, so:
-  - Accuracy / F1 impact IS real and meaningful to report.
-  - Latency / throughput at these levels will look close to FP32,
-    because compute still happens in float32. This is expected, not a
-    bug — report it as a known limitation, not a finding that "INT2 is
-    as fast as FP32."
-  - Memory should be reported using theoretical_param_memory_bytes()
-    (an estimate of packed storage), not the measured process RSS,
-    since the in-memory tensors are still float32.
+What makes this "real" (and what the old version got wrong)
+-----------------------------------------------------------
+Old version: round weights, then store them back as float32 ("fake quant").
+New version, for every level from int8 down to 1bit:
 
-1.58bit (ternary, weights in {-1, 0, +1}) and 1bit (binary, weights in
-{-1, +1}) follow the simplified schemes from Li et al. 2016 (Ternary
-Weight Networks) and Rastegari et al. 2016 (XNOR-Net / Binary Weight
-Networks) respectively — using per-channel mean absolute value as the
-scale rather than the papers' full optimization, which is a reasonable
-simplification for this project's scope.
+  1. Weights are restricted to the n-bit integer grid during QAT/PTQ.
+  2. The model is CONVERTED with torch.ao.quantization into a genuine
+     quantized network: weights are stored as int8 tensors whose values are
+     only the 2^n allowed codes (e.g. {-8..7} for int4, {-1,0,1} for ternary,
+     {-1,+1} for binary) and every conv/linear runs on PyTorch's integer
+     kernels (FBGEMM/x86 on Intel/AMD, QNNPACK on ARM / Raspberry Pi).
+     Activations are 8-bit. Accuracy you measure is therefore EXACTLY what
+     n-bit hardware would produce, because integer arithmetic is exact.
+  3. The integer weights are BIT-PACKED into an n-bit file (2 int4 per byte,
+     8 binary weights per byte, 5 ternary weights per byte = 1.6 bits) and the
+     file size is measured on disk. A round-trip check proves the packing is
+     lossless.
+
+The honest limitation (say this in the talk): no CPU has an int4/int2/binary
+convolution instruction exposed through PyTorch, so sub-8-bit models EXECUTE
+on the int8 kernels. Storage and accuracy are truly n-bit; speed and RAM are
+int8-class. That is a finding, not a bug: on commodity edge CPUs, going below
+8 bits buys you storage, not speed.
+
+Standard practice (XNOR-Net, DoReFa, TWN, PACT) keeps the first conv and the
+final classifier at 8 bits; we do the same. For MobileNetV2 we also keep the
+depthwise 3x3 convs at 8 bits (only ~3% of weights; at 1-2 bits they destroy
+the network). Both are on by default; qat_train.py --all_layers_lowbit and
+--quantize_depthwise turn them off. The real average bits/weight (e.g. 1.2 for
+"1bit") is reported for every model.
 """
 
 import pickle

@@ -1,12 +1,24 @@
 """
-Generates the four figures planned in Section 7 of the proposal:
-  1. Bar chart of peak memory by quantization level
-  2. Line plots of latency and throughput vs batch size
-  3. Accuracy comparison table across quantization levels and resolutions (CSV, printable)
-  4. Scatter plot of throughput vs accuracy
+Turn sweep results into presentation figures + tables.
 
-Usage:
-    python src/plot_results.py --raw_csv results/mobilenet_v2_raw_results.csv --out_dir figures
+    python src/plot_results.py --arch mobilenet_v2 --results_dir results --out_dir figures
+
+Reads every results/<arch>_<tag>_summary.csv (one per device tag) plus
+results/accuracy/*.json|npz, and writes to figures/:
+
+  01_accuracy_vs_bits.png        HEADLINE: accuracy + macro-F1 vs bit-width, QAT vs PTQ, ±std
+  02_storage_by_level.png        real on-disk size of each model (packed n-bit file)
+  03_memory_breakdown.png        RAM: weights/runtime vs activations, batch 1 and largest batch
+  04_latency_vs_batch.png        ms per image vs batch size, ±std
+  05_throughput_vs_batch.png     images/sec vs batch size, ±std
+  06_accuracy_vs_latency.png     trade-off (Pareto) at batch 1
+  07_accuracy_vs_storage.png     trade-off: accuracy vs model size (log x)
+  08_per_class_f1_heatmap.png    which species break first as bits drop
+  09_confusion_matrices.png      fp32 vs int8 vs int4 vs lowest-bit model
+  10_memory_vs_batch.png         peak inference RAM vs batch size
+  11_resolution_effect.png       (if >1 resolution) accuracy & latency vs input size
+  12_device_comparison.png       (if >1 tag, e.g. laptop vs pi4) latency per level per device
+  summary_table.csv / summary_table.md   one-row-per-model table for your slides
 """
 
 import argparse
@@ -298,10 +310,14 @@ def write_tables(s, out, res):
              "|---|---|---|---|---|---|---|"]
     for v, r in t.iterrows():
         comp = f" ({fp.storage_MB / r.storage_MB:.1f}× smaller)" if fp is not None and v != "fp32" else ""
-        lines.append(f"| {v} | {r.accuracy:.3f} ± {r.acc_std:.3f} | {r.macro_F1:.3f} | {r.storage_MB:.2f}{comp} | "
-                     f"{r[f'latency_ms_bs{bs0}']:.1f} ± {r[f'lat_std_bs{bs0}']:.1f} | "
-                     f"{r[f'throughput_bs{bsmax}']:.1f} ± {r[f'thr_std_bs{bsmax}']:.1f} | "
-                     f"{r[f'peak_RAM_MB_bs{bs0}']:.1f} ± {r[f'ram_std_bs{bs0}']:.1f} |")
+        def pm(m, sd, spec=".1f"):
+            if pd.isna(m):
+                return "—"
+            return f"{m:{spec}}" + ("" if pd.isna(sd) else f" ± {sd:{spec}}")
+        lines.append(f"| {v} | {pm(r.accuracy, r.acc_std, '.3f')} | {r.macro_F1:.3f} | {r.storage_MB:.2f}{comp} | "
+                     f"{pm(r[f'latency_ms_bs{bs0}'], r[f'lat_std_bs{bs0}'])} | "
+                     f"{pm(r[f'throughput_bs{bsmax}'], r[f'thr_std_bs{bsmax}'])} | "
+                     f"{pm(r[f'peak_RAM_MB_bs{bs0}'], r[f'ram_std_bs{bs0}'])} |")
     (out / "summary_table.md").write_text("\n".join(lines) + "\n")
     print("\n" + "\n".join(lines))
 
