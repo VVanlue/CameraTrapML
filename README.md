@@ -1,9 +1,25 @@
 # CameraTrapML
 Machine Learning Systems (CSCE 585)
+
 # Quantization in Wildlife Camera Traps
 
-Pipeline for measuring memory, latency, and accuracy trade-offs when
-quantizing MobileNetV2 / ResNet18 wildlife classifiers to INT8 and INT4.
+How far can a camera-trap species classifier be compressed before it stops
+recognizing animals? We fine-tune MobileNetV2 on ENA24 (22 classes) and build
+**real integer, bit-packed models** at fp32, fp16, int8, int4, int3, int2,
+1.58-bit (ternary) and 1-bit, using both post-training quantization (PTQ) and
+quantization-aware training (QAT). Then we measure accuracy, file size, peak
+memory and latency.
+
+**Headline result:** int4 QAT keeps 88.5% accuracy (fp32: 90.2%) in a 1.31 MB
+file, 7× smaller. PTQ collapses below 8 bits. Slides: `Final_Slides.pptx`.
+
+## Results
+
+| Where | What |
+|---|---|
+| `figures/` | The 13 final figures and `summary_table.md` (the full results table) |
+| `notebooks/Colab_Pipeline_final_run_outputs.ipynb` | The Colab run behind the slides (Nov 17, 2026), with all outputs saved |
+| `Final_Slides.pptx` | Final presentation |
 
 ## Setup
 
@@ -11,106 +27,82 @@ quantizing MobileNetV2 / ResNet18 wildlife classifiers to INT8 and INT4.
 python -m venv venv
 source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+python scripts/smoke_test.py   # ~5 min end-to-end check on a fake dataset
 ```
 
-## 1. Get the data
+## Reproduce
 
-Download ENA24 from LILA BC / Hugging Face. If it arrives as raw images +
-a COCO-style annotations JSON, convert it into ImageFolder layout:
+The easiest way is to run `notebooks/Colab_Pipeline.ipynb` on Colab with a GPU
+runtime. The steps it runs are:
 
 ```bash
-python utils/prepare_ena24.py \
-    --images_dir raw/ena24/images \
-    --annotations raw/ena24/ena24.json \
-    --out_dir data/ena24
+# 1. ENA24 -> animal crops (+ boxes for the detector demo)
+python src/prepare_ena24.py --images_dir <ena24 images> --annotations raw/ena24/ena24.json \
+    --mode crops --crops_out data/ena24_crops --boxes_out data/ena24_boxes.json
+
+# 2. fp32 baseline -> models/mobilenet_v2_fp32_res224.pt
+python src/train_baseline.py --arch mobilenet_v2 --data_dir data/ena24_crops --resolution 224 \
+    --epochs 8 --batch_size 64
+
+# 3. Quantized models, every level (PTQ, then QAT)
+python src/qat_train.py --arch mobilenet_v2 --resolution 224 \
+    --fp32_checkpoint models/mobilenet_v2_fp32_res224.pt --method ptq
+python src/qat_train.py --arch mobilenet_v2 --resolution 224 \
+    --fp32_checkpoint models/mobilenet_v2_fp32_res224.pt --method qat --batch_size 64
+
+# 4. Benchmark sweep (fresh process per run), then figures
+python src/run_sweep.py --arch mobilenet_v2 --levels fp32 int8 int4 int3 int2 1.58bit 1bit \
+    --methods qat --batch_sizes 1 4 8 16 --repeats 3 --max_trials 30 --tag colab_cpu
+python src/plot_results.py --arch mobilenet_v2 --results_dir results --out_dir figures --tag colab_cpu
 ```
 
-If your download already comes pre-sorted into class folders, skip this
-and point everything at that directory directly.
+To match the slides exactly, use the settings in the final-run notebook:
+`MODE = 'FULL'` for QAT, plus the extra sweeps for PTQ, 128/160 px, 1 thread
+and fp16 (157 runs in total). The clean `Colab_Pipeline.ipynb` defaults to
+a faster, smaller sweep.
 
-## 2. Sanity check the pipeline
+## Demo app
 
 ```bash
-python src/models.py      # builds both architectures, runs one dummy forward pass
-python src/dataset.py --data_dir data/ena24   # confirms the dataset loads and reports class counts
+python src/app.py                       # web UI: drop in a photo, get boxes + species
+python src/predict.py --images examples # headless batch version with timing/RAM report
 ```
 
-## 3. Fine-tune the FP32 baseline
+`notebooks/Live_Demo.ipynb` is the in-class demo. It uses MegaDetector
+(`PytorchWildlife`) when it's installed, and otherwise falls back to
+whole-frame mode.
 
-```bash
-python src/train_baseline.py --arch mobilenet_v2 --data_dir data/ena24 --epochs 5
-python src/train_baseline.py --arch resnet18 --data_dir data/ena24 --epochs 5
-```
+## Small-device emulation
 
-Saves checkpoints to `checkpoints/<arch>_fp32_res224.pt`.
-
-## 4. Run a single benchmark (fast sanity check)
-
-```bash
-python src/benchmark.py --arch mobilenet_v2 \
-    --checkpoint checkpoints/mobilenet_v2_fp32_res224.pt \
-    --data_dir data/ena24 --resolution 224 --batch_size 1
-```
-
-## 5. Run the full sweep
-
-Start small, then widen:
-
-```bash
-python src/run_sweep.py --arch mobilenet_v2 \
-    --checkpoint checkpoints/mobilenet_v2_fp32_res224.pt \
-    --quant_levels fp32 int8 --batch_sizes 1 --resolutions 224 --trials 1
-```
-
-Full grid (matches Section 7 of the proposal):
-
-```bash
-python src/run_sweep.py --arch mobilenet_v2 \
-    --checkpoint checkpoints/mobilenet_v2_fp32_res224.pt \
-    --quant_levels fp32 int8 int4 \
-    --batch_sizes 1 4 8 \
-    --resolutions 128 224 384 \
-    --trials 3
-```
-
-Writes `results/<arch>_raw_results.csv` and `results/<arch>_aggregated_results.csv`.
-
-## 6. Generate figures
-
-```bash
-python src/plot_results.py --raw_csv results/mobilenet_v2_raw_results.csv --out_dir figures
-```
-
-Produces the memory bar chart, latency/throughput vs batch size line
-plots, the accuracy table, and the throughput-vs-accuracy scatter plot.
-
-## Important caveat on INT4
-
-Mainstream tools (`torch.quantization`, ONNX Runtime) don't support real
-INT4 execution for standard CNNs the way they do for INT8. `src/quantize.py`
-implements a **simulated** INT4: weights are quantized to 4 bits and
-immediately dequantized back to float32, so accuracy impact is measurable,
-but latency/memory numbers under `int4` reflect FP32 compute, not real
-4-bit execution. Report the theoretical memory estimate
-(`quantize.theoretical_param_memory_bytes`) separately from measured
-latency/throughput for this level, and say so explicitly in the report —
-this is the INT4 risk our proposal already flagged as a possible
-fallback-to-INT8 scenario.
+`Dockerfile.constrained` runs the sweep with 1 CPU and 1 GB RAM (see the
+comments in the file). `src/export_for_backend.py` converts models for ARM
+(QNNPACK), e.g. a Raspberry Pi.
 
 ## Repo layout
 
 ```
 src/
-  models.py         # model construction (MobileNetV2 / ResNet18)
-  dataset.py         # ENA24 loading, transforms, timing subset
-  train_baseline.py  # fine-tuning -> FP32 checkpoint
-  quantize.py         # INT8 static quantization + simulated INT4
-  benchmark.py        # memory / latency / throughput / accuracy measurement
-  run_sweep.py         # full experimental sweep -> CSV
-  plot_results.py      # figures from CSV results
-utils/
-  prepare_ena24.py    # COCO -> ImageFolder conversion
-checkpoints/           # fine-tuned FP32 weights (created by train_baseline.py)
-results/                # raw + aggregated CSVs (created by run_sweep.py)
-figures/                 # PNG figures (created by plot_results.py)
+  prepare_ena24.py       ENA24 -> crops / boxes
+  dataset.py             loading, burst-grouped train/val/test split
+  models.py              quantizable MobileNetV2 / ResNet18
+  train_baseline.py      fp32 fine-tuning
+  quantize.py            real integer quantization + bit packing (int8 ... 1-bit)
+  qat_train.py           PTQ and progressive QAT with distillation
+  benchmark.py           memory / latency / throughput / accuracy measurement
+  run_sweep.py           full sweep -> results/<arch>_<tag>_summary.csv
+  plot_results.py        figures + summary table
+  pipeline.py, app.py, predict.py   detector + classifier demo
+  train_detector.py      optional own detector (no MegaDetector)
+  export_for_backend.py  convert models for another CPU backend
+scripts/smoke_test.py    install check
+notebooks/               Colab pipeline, final run with outputs, live demo
+examples/                held-out test photos for the demo
+raw/ena24/ena24.json     ENA24 annotations
+figures/                 final figures (tracked with git add -f; folder is gitignored)
+archive/preliminary/     Sept-Nov 2026 preliminary run, superseded (its test split
+                         leaked burst photos, so its 98.7% accuracy is inflated)
+proposal.md              original project proposal
 ```
+
+`data/`, `models/` and `results/` are gitignored. Running the pipeline
+recreates them.
