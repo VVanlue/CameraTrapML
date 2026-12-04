@@ -1,0 +1,11 @@
+body{font-family:"Times New Roman",Georgia,serif;font-size:11pt;line-height:1.4;max-width:7in;margin:auto;color:#111}
+h1{font-size:15pt;margin-top:1.2em} h2{font-size:12.5pt}
+header h1.title{font-size:19pt;text-align:center;margin-bottom:.2em}
+p.author,p.date{text-align:center;margin:.1em}
+figure{margin:1em 0;text-align:center;page-break-inside:avoid} figure img{max-width:100%}
+figcaption{font-size:9.5pt;text-align:left;margin-top:.4em}
+table{border-collapse:collapse;font-size:8.5pt;margin:auto;page-break-inside:avoid} th,td{border-bottom:1px solid #bbb;padding:2px 6px;vertical-align:top}
+caption{font-size:9.5pt;caption-side:bottom;text-align:left;margin-top:.4em}
+code{font-size:9.5pt} a{color:#1a4f9c}
+@page{size:letter;margin:0.8in}
+h1,h2{page-break-after:avoid;break-after:avoid}
