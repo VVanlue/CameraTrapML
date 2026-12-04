@@ -7,7 +7,7 @@ CSCE 585 — Machine Learning Systems, Fall 2026
 |---|---|
 | **Final report** | [`report/final_report.pdf`](report/final_report.pdf) |
 | **Slides** | [`Final_Slides.pdf`](Final_Slides.pdf) |
-| **Video presentation** | `<add YouTube link>` |
+| **Video presentation** | `We were on the zoom and presented in class` |
 | **Figures and full results table** | [`figures/`](figures/) · [`figures/summary_table.md`](figures/summary_table.md) |
 | **Final Colab run (all outputs saved)** | [`notebooks/Colab_Pipeline_final_run_outputs.ipynb`](notebooks/Colab_Pipeline_final_run_outputs.ipynb) |
 
@@ -85,7 +85,7 @@ See the [final report](report/final_report.pdf) for the full analysis, per-speci
 
 ## References
 
-All references are in [`report/references.bib`](report/references.bib).
+All references are in [`report/references.bib`](report/references.bib). Also, AI assistance was used but primarily for more trivial/tedious tasks such as copyediting, README drafting, and PDF formatting.
 
 ---
 
@@ -189,7 +189,7 @@ To time the models on a small device, `Dockerfile.constrained` runs the sweep li
 
 ## Demo
 
-- **Video presentation:** `<add YouTube link>`
+- **Video presentation:** `We were on the zoom and presented in class`
 - **Try it yourself:**
   ```bash
   python src/app.py                        # web app: drop in a photo, get boxes + species + confidence
