@@ -10,7 +10,7 @@ link-citations: true
 
 **Links.**
 Code, data and results: <https://github.com/VVanlue/CameraTrapML> ·
-Slides: `Final_Slides.pptx` in the repository ·
+Slides: `Final_Slides.pdf` in the repository ·
 Video: `<add link>` ·
 Figures and full results table: `figures/` ·
 Final Colab run with all outputs: `notebooks/Colab_Pipeline_final_run_outputs.ipynb`
